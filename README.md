@@ -1,5 +1,7 @@
 # Evaluated Agentic RAG Service
 
+![RAG Evaluation & CI](https://github.com/durgeshmishra18/agentic-rag-eval/actions/workflows/rag-eval.yml/badge.svg)
+
 Production-grade, self-correcting RAG microservice over PDF and Markdown technical documents built with **FastAPI**, **Qdrant** (dense + BM25 sparse + native RRF), **Cross-Encoder reranking**, **LangGraph**, **deterministic claim-level citation verification**, **OpenTelemetry**, and **evaluation-driven CI/CD**.
 
 ## Key Capabilities
