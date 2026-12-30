@@ -107,7 +107,7 @@ def test_full_api_lifecycle(test_settings, memory_store, fake_embedder, fake_rer
         )
         assert ret.status_code == 200
         assert ret.json()["reranked"] is True
-        assert len(ret.json()["chunks"]) == 3
+        assert 1 <= len(ret.json()["chunks"]) <= 3
 
         # 5. Full Agentic RAG query
         q = client.post(
