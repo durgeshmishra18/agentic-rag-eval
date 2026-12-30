@@ -1,0 +1,44 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+dist/
+build/
+.venv/
+venv/
+
+# Env & secrets
+.env
+.env.local
+*.pem
+*.key
+
+# Testing & linting
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+coverage.xml
+.deepeval/
+
+# Local data / vector store / model caches
+data/qdrant_local/
+data/uploads/
+.fastembed_cache/
+*.db
+*.sqlite3
+
+# Eval outputs
+evals/results/*.json
+evals/results/*.csv
+evals/results/*.md
+!evals/results/.gitkeep
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+*.swp

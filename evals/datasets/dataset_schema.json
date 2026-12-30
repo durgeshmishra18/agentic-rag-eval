@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.com/agentic-rag-eval/dataset_schema.json",
+  "title": "AgenticRAGEvalRecord",
+  "description": "Schema for golden and smoke evaluation dataset records (JSONL).",
+  "type": "object",
+  "required": [
+    "id",
+    "query",
+    "category",
+    "should_refuse",
+    "expected_sources",
+    "expected_answer",
+    "key_facts"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "id": {
+      "type": "string",
+      "minLength": 3,
+      "pattern": "^[a-z0-9_-]+$"
+    },
+    "query": {
+      "type": "string",
+      "minLength": 5
+    },
+    "category": {
+      "type": "string",
+      "enum": [
+        "direct_factual",
+        "keyword_exact",
+        "paraphrased",
+        "multi_hop",
+        "out_of_scope",
+        "unanswerable"
+      ]
+    },
+    "difficulty": {
+      "type": "string",
+      "enum": ["easy", "medium", "hard"]
+    },
+    "should_refuse": {
+      "type": "boolean"
+    },
+    "expected_sources": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "expected_answer": {
+      "type": "string",
+      "minLength": 1
+    },
+    "key_facts": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "expected_quote_hint": {
+      "type": "string"
+    },
+    "expected_route": {
+      "type": "string",
+      "enum": ["direct_rag", "multi_hop", "out_of_scope"]
+    }
+  }
+}

@@ -1,0 +1,99 @@
+name: RAG Evaluation & CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+
+jobs:
+  lint-and-test:
+    name: Ruff, Unit Tests & Deterministic Eval Gates
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      APP_ENV: test
+      QDRANT_MODE: memory
+      OTEL_ENABLED: "false"
+      RERANKER_ENABLED: "false"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install package and dev dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: Lint with Ruff
+        run: ruff check src evals tests scripts
+
+      - name: Validate evaluation datasets schema
+        run: |
+          python -c "
+          import json, jsonschema
+          from pathlib import Path
+          schema = json.loads(Path('evals/datasets/dataset_schema.json').read_text())
+          v = jsonschema.Draft202012Validator(schema)
+          for name, expected in [('golden_v1.jsonl', 150), ('smoke_v1.jsonl', 25)]:
+              rows = [json.loads(l) for l in Path(f'evals/datasets/{name}').read_text().splitlines() if l.strip()]
+              assert len(rows) == expected, f'{name}: {len(rows)} != {expected}'
+              for r in rows: v.validate(r)
+              print(f'OK: {name} ({len(rows)} rows)')
+          "
+
+      - name: Run unit tests and deterministic eval gates
+        run: pytest tests/unit evals/test_rag_pipeline.py -v --cov=src --cov-report=xml
+
+      - name: Validate Docker Compose config
+        run: docker compose config --quiet
+
+  live-smoke-eval:
+    name: Live LLM Smoke Evaluation Gate
+    needs: lint-and-test
+    runs-on: ubuntu-latest
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && vars.ENABLE_LIVE_RAG_EVAL == 'true')
+    timeout-minutes: 20
+    env:
+      LLM_PROVIDER: ${{ vars.LLM_PROVIDER || 'gemini' }}
+      LLM_MODEL: ${{ vars.LLM_MODEL || 'gemini-2.5-flash' }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      QDRANT_MODE: memory
+      OTEL_ENABLED: "false"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install package with eval extras
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev,eval]"
+
+      - name: Run smoke evaluation gate (25 queries)
+        run: |
+          python scripts/evaluate.py \
+            --dataset evals/datasets/smoke_v1.jsonl \
+            --docs-dir data/documents \
+            --output evals/results/ci_smoke_eval.json
+
+      - name: Upload evaluation report artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rag-smoke-eval-report
+          path: evals/results/ci_smoke_eval.json
