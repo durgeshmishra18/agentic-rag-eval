@@ -53,7 +53,8 @@ jobs:
         run: pytest tests/unit evals/test_rag_pipeline.py -v --cov=src --cov-report=xml
 
       - name: Validate Docker Compose config
-        run: docker compose config --quiet
+        run: cp -n .env.example .env
+          docker compose config --quiet
 
   live-smoke-eval:
     name: Live LLM Smoke Evaluation Gate
