@@ -217,6 +217,142 @@ def parse_pdf_bytes(
     )
 
 
+def sanitize_filename(filename: str) -> str:
+    """Strip directory components and unsafe characters to prevent path traversal."""
+    base = Path(filename.replace("\\", "/")).name
+    cleaned = re.sub(r"[^A-Za-z0-9._\- ]+", "_", base).strip(" ._")
+    if not cleaned:
+        raise ValueError("Uploaded filename is empty or invalid after sanitization.")
+    return cleaned[:200]
+
+
+def parse_txt_bytes(
+    content_bytes: bytes,
+    source: str,
+    *,
+    extra_metadata: dict[str, Any] | None = None,
+) -> ParsedDocument:
+    """Parse plain-text UTF-8 bytes into paragraph-grouped logical sections."""
+    raw_text = content_bytes.decode("utf-8", errors="replace").replace("\r\n", "\n")
+    doc_title = Path(source).stem.replace("_", " ").replace("-", " ")
+    # Split on triple blank lines or explicit markdown-free dividers if long, else single section
+    blocks = [b.strip() for b in re.split(r"\n{3,}", raw_text) if b.strip()]
+    sections: list[ParsedSection] = []
+    if len(blocks) <= 1:
+        if raw_text.strip():
+            sections.append(
+                ParsedSection(
+                    text=raw_text.strip(),
+                    section="Document Body",
+                    page_number=1,
+                    heading_level=1,
+                )
+            )
+    else:
+        for idx, block in enumerate(blocks, start=1):
+            first = block.splitlines()[0].strip()
+            sec_title = first[:80] if 0 < len(first) <= 80 else f"Section {idx}"
+            sections.append(
+                ParsedSection(
+                    text=block,
+                    section=sec_title,
+                    page_number=1,
+                    heading_level=1,
+                )
+            )
+    return ParsedDocument(
+        doc_id=compute_doc_id(source, content_bytes),
+        source=source,
+        title=doc_title,
+        file_type="txt",
+        content_hash=compute_content_hash(content_bytes),
+        sections=sections,
+        metadata=dict(extra_metadata or {}),
+    )
+
+
+def parse_docx_bytes(
+    content_bytes: bytes,
+    source: str,
+    *,
+    extra_metadata: dict[str, Any] | None = None,
+) -> ParsedDocument:
+    """Parse Microsoft Word (.docx) bytes preserving heading hierarchy and table rows."""
+    import io
+    import zipfile
+
+    if not zipfile.is_zipfile(io.BytesIO(content_bytes)):
+        raise ValueError(f"File {source!r} is not a valid DOCX archive.")
+
+    from docx import Document  # type: ignore[import-not-found]
+
+    word_doc = Document(io.BytesIO(content_bytes))
+    doc_title = (
+        word_doc.core_properties.title.strip()
+        if word_doc.core_properties and word_doc.core_properties.title
+        else Path(source).stem.replace("_", " ").replace("-", " ")
+    )
+
+    sections: list[ParsedSection] = []
+    buffer: list[str] = []
+    current_section = "Introduction"
+    current_level = 0
+
+    def _flush() -> None:
+        nonlocal buffer
+        text = "\n\n".join(buffer).strip()
+        if text:
+            sections.append(
+                ParsedSection(
+                    text=text,
+                    section=current_section,
+                    page_number=1,
+                    heading_level=current_level,
+                )
+            )
+        buffer = []
+
+    for para in word_doc.paragraphs:
+        text = para.text.strip()
+        if not text:
+            continue
+        style_name = (para.style.name or "") if para.style else ""
+        if style_name.lower().startswith("heading"):
+            _flush()
+            digits = "".join(ch for ch in style_name if ch.isdigit())
+            current_level = int(digits) if digits else 1
+            current_section = text[:120]
+            buffer.append(text)
+        else:
+            buffer.append(text)
+
+    # Extract tables as pipe-separated rows for technical specs
+    for table in word_doc.tables:
+        rows_text: list[str] = []
+        for row in table.rows:
+            cells = [c.text.strip().replace("\n", " ") for c in row.cells]
+            if any(cells):
+                rows_text.append(" | ".join(cells))
+        if rows_text:
+            buffer.append("\n".join(rows_text))
+
+    _flush()
+
+    meta = dict(extra_metadata or {})
+    if word_doc.core_properties and word_doc.core_properties.author:
+        meta["author"] = word_doc.core_properties.author.strip()
+
+    return ParsedDocument(
+        doc_id=compute_doc_id(source, content_bytes),
+        source=source,
+        title=doc_title,
+        file_type="docx",
+        content_hash=compute_content_hash(content_bytes),
+        sections=sections,
+        metadata=meta,
+    )
+
+
 def parse_document_bytes(
     content_bytes: bytes,
     filename: str,
@@ -226,11 +362,18 @@ def parse_document_bytes(
     """Dispatch document bytes to the appropriate parser based on file extension."""
     ext = Path(filename).suffix.lower()
     if ext == ".pdf":
+        if not content_bytes.lstrip().startswith(b"%PDF-"):
+            raise ValueError(f"File {filename!r} does not have a valid PDF header.")
         return parse_pdf_bytes(content_bytes, filename, extra_metadata=extra_metadata)
     if ext in {".md", ".markdown"}:
         return parse_markdown_bytes(content_bytes, filename, extra_metadata=extra_metadata)
+    if ext == ".txt":
+        return parse_txt_bytes(content_bytes, filename, extra_metadata=extra_metadata)
+    if ext == ".docx":
+        return parse_docx_bytes(content_bytes, filename, extra_metadata=extra_metadata)
     raise ValueError(
-        f"Unsupported file extension {ext!r} for {filename!r}. Supported: .pdf, .md, .markdown"
+        f"Unsupported file extension {ext!r} for {filename!r}. "
+        "Supported: .pdf, .md, .markdown, .txt, .docx"
     )
 
 
@@ -240,7 +383,7 @@ def parse_document_file(
     base_dir: Path | None = None,
     extra_metadata: dict[str, Any] | None = None,
 ) -> ParsedDocument:
-    """Read and parse a PDF or Markdown file from disk."""
+    """Read and parse a supported document file from disk."""
     content = path.read_bytes()
     source = str(path.relative_to(base_dir)) if base_dir else path.name
     return parse_document_bytes(content, source, extra_metadata=extra_metadata)

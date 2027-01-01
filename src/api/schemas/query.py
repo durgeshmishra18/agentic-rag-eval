@@ -1,4 +1,4 @@
-"""API schemas for retrieval and agentic RAG query endpoints."""
+"""API schemas for retrieval, agentic RAG query, and manual feedback endpoints."""
 
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ class RetrieveRequest(BaseModel):
     top_k: int = Field(default=5, ge=1, le=25)
     prefetch_limit: int | None = Field(default=None, ge=1, le=100)
     use_reranker: bool | None = None
+    collection_id: str | None = None
     filters: RetrievalFilter | None = None
 
 
@@ -33,12 +34,14 @@ class RetrieveResponse(BaseModel):
 
 class QueryRequest(BaseModel):
     query: str = Field(..., min_length=2, max_length=2000)
+    conversation_id: str | None = None
+    collection_id: str | None = None
     mode: RetrievalMode = "hybrid"
     top_k: int = Field(default=5, ge=1, le=20)
     use_reranker: bool | None = None
     max_retries: int | None = Field(default=None, ge=0, le=5)
     filters: RetrievalFilter | None = None
-    include_chunks: bool = False
+    include_chunks: bool = True
     include_trace: bool = True
 
 
@@ -52,6 +55,8 @@ class UsageSummary(BaseModel):
 
 
 class QueryResponse(BaseModel):
+    id: str | None = None
+    conversation_id: str | None = None
     query: str
     answer: str
     refused: bool
@@ -71,3 +76,10 @@ class QueryResponse(BaseModel):
     trace_id: str | None = None
     trace: list[TraceStep] = Field(default_factory=list)
     retrieved_chunks: list[RetrievedChunk] | None = None
+
+
+class QueryFeedbackRequest(BaseModel):
+    human_rating: int | None = Field(default=None, ge=-1, le=1)
+    human_faithfulness: float | None = Field(default=None, ge=0.0, le=1.0)
+    human_answer_relevance: float | None = Field(default=None, ge=0.0, le=1.0)
+    human_notes: str | None = Field(default=None, max_length=1000)

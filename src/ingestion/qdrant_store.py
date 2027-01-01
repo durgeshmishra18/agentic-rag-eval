@@ -86,7 +86,15 @@ class QdrantHybridStore:
 
         # Payload indexes accelerate filtered retrieval on server deployments
         if self.mode == "http":
-            for field_name in ("doc_id", "source", "file_type", "section", "tags"):
+            for field_name in (
+                "doc_id",
+                "source",
+                "file_type",
+                "section",
+                "tags",
+                "owner_id",
+                "collection_id",
+            ):
                 try:
                     self.client.create_payload_index(
                         collection_name=self.collection_name,
@@ -149,35 +157,53 @@ class QdrantHybridStore:
 
         return len(points)
 
-    def delete_document(self, doc_id: str) -> None:
-        """Delete all points associated with a given doc_id."""
+    def delete_document(self, doc_id: str, *, owner_id: str | None = None) -> None:
+        """Delete all points associated with a given doc_id (optionally scoped to owner_id)."""
         if not self.client.collection_exists(self.collection_name):
             return
+        must: list[models.Condition] = [
+            models.FieldCondition(
+                key="doc_id",
+                match=models.MatchValue(value=doc_id),
+            )
+        ]
+        if owner_id is not None:
+            must.append(
+                models.FieldCondition(
+                    key="owner_id",
+                    match=models.MatchValue(value=owner_id),
+                )
+            )
         self.client.delete(
             collection_name=self.collection_name,
-            points_selector=models.FilterSelector(
-                filter=models.Filter(
-                    must=[
-                        models.FieldCondition(
-                            key="doc_id",
-                            match=models.MatchValue(value=doc_id),
-                        )
-                    ]
-                )
-            ),
+            points_selector=models.FilterSelector(filter=models.Filter(must=must)),
             wait=True,
         )
 
-    def list_documents(self) -> list[dict[str, Any]]:
+    def list_documents(self, *, owner_id: str | None = None) -> list[dict[str, Any]]:
         """Aggregate indexed document metadata by scrolling collection payloads."""
         if not self.client.collection_exists(self.collection_name):
             return []
+
+        scroll_filter = (
+            models.Filter(
+                must=[
+                    models.FieldCondition(
+                        key="owner_id",
+                        match=models.MatchValue(value=owner_id),
+                    )
+                ]
+            )
+            if owner_id is not None
+            else None
+        )
 
         docs: dict[str, dict[str, Any]] = {}
         offset = None
         while True:
             records, offset = self.client.scroll(
                 collection_name=self.collection_name,
+                scroll_filter=scroll_filter,
                 limit=256,
                 offset=offset,
                 with_payload=True,
@@ -196,6 +222,8 @@ class QdrantHybridStore:
                         "file_type": payload.get("file_type", ""),
                         "content_hash": payload.get("content_hash", ""),
                         "tags": payload.get("tags", []),
+                        "owner_id": payload.get("owner_id"),
+                        "collection_id": payload.get("collection_id"),
                         "chunk_count": 0,
                     }
                 docs[doc_id]["chunk_count"] += 1
@@ -204,6 +232,42 @@ class QdrantHybridStore:
                 break
 
         return sorted(docs.values(), key=lambda d: d["source"])
+
+    def get_document_chunks(
+        self,
+        doc_id: str,
+        *,
+        owner_id: str | None = None,
+        limit: int = 200,
+    ) -> list[dict[str, Any]]:
+        """Return ordered chunk payloads for a single document."""
+        if not self.client.collection_exists(self.collection_name):
+            return []
+        must: list[models.Condition] = [
+            models.FieldCondition(key="doc_id", match=models.MatchValue(value=doc_id))
+        ]
+        if owner_id is not None:
+            must.append(
+                models.FieldCondition(key="owner_id", match=models.MatchValue(value=owner_id))
+            )
+        chunks: list[dict[str, Any]] = []
+        offset = None
+        while len(chunks) < limit:
+            records, offset = self.client.scroll(
+                collection_name=self.collection_name,
+                scroll_filter=models.Filter(must=must),
+                limit=min(100, limit - len(chunks)),
+                offset=offset,
+                with_payload=True,
+                with_vectors=False,
+            )
+            for rec in records:
+                if rec.payload:
+                    chunks.append(dict(rec.payload))
+            if offset is None:
+                break
+        chunks.sort(key=lambda c: int(c.get("chunk_index", 0)))
+        return chunks
 
     def get_chunk_by_id(self, chunk_id: str) -> dict[str, Any] | None:
         """Retrieve a single chunk payload by its deterministic chunk_id."""

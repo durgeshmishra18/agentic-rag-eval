@@ -53,16 +53,25 @@ class DocumentIngestionService:
         doc: ParsedDocument,
         *,
         replace_existing: bool = True,
+        chunk_size_tokens: int | None = None,
+        chunk_overlap_tokens: int | None = None,
+        owner_id: str | None = None,
     ) -> IngestionResult:
         start = time.perf_counter()
+        eff_chunk_size = chunk_size_tokens or self.settings.chunk_size_tokens
+        eff_overlap = (
+            self.settings.chunk_overlap_tokens
+            if chunk_overlap_tokens is None
+            else chunk_overlap_tokens
+        )
         with traced_span(
             "ingestion.index_document",
             attributes={"doc.id": doc.doc_id, "doc.source": doc.source, "doc.type": doc.file_type},
         ) as span:
             chunks: list[DocumentChunk] = chunk_document(
                 doc,
-                chunk_size_tokens=self.settings.chunk_size_tokens,
-                chunk_overlap_tokens=self.settings.chunk_overlap_tokens,
+                chunk_size_tokens=eff_chunk_size,
+                chunk_overlap_tokens=eff_overlap,
                 min_chunk_chars=self.settings.min_chunk_chars,
             )
             if not chunks:
@@ -73,9 +82,11 @@ class DocumentIngestionService:
 
             replaced = False
             if replace_existing:
-                existing_docs = {d["doc_id"] for d in self.store.list_documents()}
+                existing_docs = {
+                    d["doc_id"] for d in self.store.list_documents(owner_id=owner_id)
+                }
                 if doc.doc_id in existing_docs:
-                    self.store.delete_document(doc.doc_id)
+                    self.store.delete_document(doc.doc_id, owner_id=owner_id)
                     replaced = True
 
             indexed = self.store.upsert_chunks(chunks, embeddings.dense, embeddings.sparse)
@@ -114,6 +125,10 @@ class DocumentIngestionService:
         tags: list[str] | None = None,
         extra_metadata: dict[str, Any] | None = None,
         replace_existing: bool = True,
+        owner_id: str | None = None,
+        collection_id: str | None = None,
+        chunk_size_tokens: int | None = None,
+        chunk_overlap_tokens: int | None = None,
     ) -> IngestionResult:
         """Synchronously parse, chunk, embed, and index raw uploaded file bytes."""
         max_bytes = self.settings.max_upload_mb * 1024 * 1024
@@ -121,6 +136,8 @@ class DocumentIngestionService:
             raise ValueError(
                 f"File {filename!r} exceeds maximum allowed size of {self.settings.max_upload_mb} MB."
             )
+        if not content_bytes:
+            raise ValueError(f"File {filename!r} is empty.")
         ext = Path(filename).suffix.lower()
         if ext not in self.settings.supported_extensions:
             raise ValueError(
@@ -129,8 +146,26 @@ class DocumentIngestionService:
         meta = dict(extra_metadata or {})
         if tags:
             meta["tags"] = tags
+        if owner_id:
+            meta["owner_id"] = owner_id
+        if collection_id:
+            meta["collection_id"] = collection_id
         parsed = parse_document_bytes(content_bytes, filename, extra_metadata=meta)
-        return self._index_parsed_document(parsed, replace_existing=replace_existing)
+        # Scope doc_id by owner so two users uploading identical filenames never collide
+        if owner_id:
+            import hashlib
+
+            scoped_digest = hashlib.sha256(
+                f"{owner_id}:{parsed.source.strip().lower()}".encode()
+            ).hexdigest()[:16]
+            parsed.doc_id = f"doc_{scoped_digest}"
+        return self._index_parsed_document(
+            parsed,
+            replace_existing=replace_existing,
+            chunk_size_tokens=chunk_size_tokens,
+            chunk_overlap_tokens=chunk_overlap_tokens,
+            owner_id=owner_id,
+        )
 
     async def ingest_bytes(
         self,
@@ -140,6 +175,10 @@ class DocumentIngestionService:
         tags: list[str] | None = None,
         extra_metadata: dict[str, Any] | None = None,
         replace_existing: bool = True,
+        owner_id: str | None = None,
+        collection_id: str | None = None,
+        chunk_size_tokens: int | None = None,
+        chunk_overlap_tokens: int | None = None,
     ) -> IngestionResult:
         """Async wrapper executing CPU-bound parsing/embedding off the event loop."""
         return await asyncio.to_thread(
@@ -149,6 +188,10 @@ class DocumentIngestionService:
             tags=tags,
             extra_metadata=extra_metadata,
             replace_existing=replace_existing,
+            owner_id=owner_id,
+            collection_id=collection_id,
+            chunk_size_tokens=chunk_size_tokens,
+            chunk_overlap_tokens=chunk_overlap_tokens,
         )
 
     def ingest_file(

@@ -153,3 +153,79 @@ class AgenticRAGRunner:
                 cost_usd=cost_acc.estimated_cost_usd,
             )
             return final_state
+
+    async def run_stream(
+        self,
+        query: str,
+        *,
+        retrieval_filter: RetrievalFilter | None = None,
+        retrieval_mode: RetrievalMode = "hybrid",
+        use_reranker: bool | None = None,
+        top_k: int | None = None,
+        max_retries: int | None = None,
+    ):
+        """Yield real-time node execution events and the final merged AgentState."""
+        start = time.perf_counter()
+        acc = QueryCostAccumulator()
+        state: AgentState = {
+            "query": query,
+            "active_query": query,
+            "retrieval_filter": retrieval_filter,
+            "retrieval_mode": retrieval_mode,
+            "use_reranker": use_reranker,
+            "top_k": top_k,
+            "rewrite_count": 0,
+            "max_retries": (
+                self.deps.settings.max_rewrite_retries
+                if max_retries is None
+                else max_retries
+            ),
+            "rewritten_queries": [],
+            "retrieval_latency_ms": 0.0,
+            "cost_accumulator": acc,
+            "trace_steps": [],
+        }
+
+        with traced_span(
+            "agentic_rag.query_stream",
+            attributes={"rag.retrieval_mode": retrieval_mode, "rag.query": query[:120]},
+        ) as span:
+            async for update in self.graph.astream(state, stream_mode="updates"):
+                for node_name, node_patch in update.items():
+                    if not isinstance(node_patch, dict):
+                        continue
+                    state = {**state, **node_patch}
+                    steps = node_patch.get("trace_steps") or []
+                    latest_step = steps[-1].model_dump() if steps else None
+                    yield {
+                        "event": "node_complete",
+                        "node": node_name,
+                        "step": latest_step,
+                    }
+
+            total_ms = round((time.perf_counter() - start) * 1000.0, 2)
+            state["total_latency_ms"] = total_ms
+
+            report = state.get("verification_report")
+            cost_acc = state.get("cost_accumulator") or acc
+            refused = bool(state.get("refused", False))
+
+            span.set_attribute("rag.refused", refused)
+            span.set_attribute("rag.rewrite_count", state.get("rewrite_count", 0))
+            span.set_attribute("rag.total_latency_ms", total_ms)
+            span.set_attribute("rag.total_tokens", cost_acc.total_tokens)
+            span.set_attribute("rag.estimated_cost_usd", cost_acc.estimated_cost_usd)
+
+            get_service_metrics().record_query(
+                latency_ms=total_ms,
+                retrieval_latency_ms=state.get("retrieval_latency_ms", 0.0),
+                refused=refused,
+                rewrite_count=state.get("rewrite_count", 0),
+                is_multi_hop=bool(state.get("is_multi_hop", False)),
+                verified_claims=report.verified_claims if report else 0,
+                rejected_claims=report.rejected_claims if report else 0,
+                prompt_tokens=cost_acc.prompt_tokens,
+                completion_tokens=cost_acc.completion_tokens,
+                cost_usd=cost_acc.estimated_cost_usd,
+            )
+            yield {"event": "final", "state": state}

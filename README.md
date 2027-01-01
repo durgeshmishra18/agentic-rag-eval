@@ -1,128 +1,118 @@
-# Evaluated Agentic RAG Service
+# Evaluated Agentic RAG — Intelligent Document QA & Evaluation Platform
 
 ![RAG Evaluation & CI](https://github.com/durgeshmishra18/agentic-rag-eval/actions/workflows/rag-eval.yml/badge.svg)
 
-Production-grade, self-correcting RAG microservice over PDF and Markdown technical documents built with **FastAPI**, **Qdrant** (dense + BM25 sparse + native RRF), **Cross-Encoder reranking**, **LangGraph**, **deterministic claim-level citation verification**, **OpenTelemetry**, and **evaluation-driven CI/CD**.
+Full-stack, multi-user **Corrective Agentic RAG** platform built with **FastAPI**, **LangGraph**, **Qdrant** (dense BGE + BM25 sparse + native RRF), optional **Cross-Encoder reranking**, **deterministic claim-level citation verification**, **SQLAlchemy** (`SQLite` / `PostgreSQL`), **JWT authentication**, **OpenTelemetry**, and a **React + TypeScript + Vite + Tailwind CSS + Recharts** web application.
 
 ## Key Capabilities
 
-- **Hybrid Retrieval + Reranking:** Named Qdrant vectors (`dense`: `BAAI/bge-small-en-v1.5`, 384 dims, Cosine; `sparse`: `Qdrant/bm25` with `models.Modifier.IDF`) fused with native `Prefetch` (limit 25 each) + `FusionQuery(fusion=models.Fusion.RRF)`, followed by lazy-loaded singleton `BAAI/bge-reranker-base` cross-encoder reranking (`top_k=5`, ONNX CPU or `sentence-transformers` CUDA).
-- **Explicit LangGraph `StateGraph`:** Typed `AgentState` coordinating 7 nodes (`route`, `retrieve`, `grade`, `rewrite`, `generate`, `verify`, `refuse`) with multi-hop sub-query decomposition (`asyncio.gather` + deduplication), Corrective RAG query rewriting capped at `max_retries=2`, and calibrated refusal.
-- **Deterministic Claim-Level Citation Verification:** Zero-LLM 3-tier verifier mapping every atomic factual claim to a retrieved `chunk_id` and verified `exact_quote` (`exact_substring` = 1.0, `normalized_substring` = 0.98, `fuzzy_match` >= 0.85, else rejected).
-- **Multi-Provider LLM Abstraction:** `BaseLLMClient` (`src/llm/base.py`) supporting `gemini`, `groq`, `openai`, and `ollama` via `LLM_PROVIDER` / `LLM_MODEL` with strict Pydantic v2 structured outputs, timeouts, and bounded retries.
-- **Evaluation-Driven CI/CD:** Schema-validated `golden_v1.jsonl` (150 queries) and `smoke_v1.jsonl` (25 queries), deterministic Citation Quote Accuracy, Refusal P/R/F1, Token/Latency budget metrics, 4-arm ablation benchmark (`dense_only`, `sparse_only`, `hybrid_rrf`, `hybrid_rrf_rerank`), optional DeepEval integration, and GitHub Actions workflow.
-- **Observability:** OpenTelemetry tracing spans (optional Arize Phoenix profile), structured JSON logs with `request_id`/`trace_id`/`span_id` correlation, per-step token/cost accounting, and `GET /metrics`.
+- **Hybrid Retrieval + Reranking:** Named Qdrant vectors (`dense`: `BAAI/bge-small-en-v1.5`, 384d, Cosine; `sparse`: `Qdrant/bm25`, IDF) fused via native `Prefetch` + `FusionQuery(RRF)`, plus optional `BAAI/bge-reranker-base` cross-encoder reranking.
+- **Explicit LangGraph `StateGraph`:** 7 nodes (`route`, `retrieve`, `grade`, `rewrite`, `generate`, `verify`, `refuse`) with parallel multi-hop sub-query decomposition, CRAG query rewriting capped at `max_retries=2`, calibrated refusal, and **real-time SSE node streaming** (`POST /v1/query/stream`).
+- **Deterministic Claim-Level Verification:** Zero-LLM 3-tier verifier checking every atomic claim against verbatim chunk text (`exact_substring` = 1.0, `normalized_substring` = 0.98, `fuzzy_match` >= 0.85, else `rejected`).
+- **Multi-User Security & Persistence:** bcrypt password hashing, HS256 JWT auth, rate limiting, SQLAlchemy 2.0 relational storage (collections, documents, conversations, persisted traces, manual feedback, ablation experiments), and strict `owner_id` filtering on both SQL and Qdrant vectors.
+- **Extended Document Ingestion:** Supports `.pdf`, `.md`, `.markdown`, `.txt`, and `.docx` with sanitized filenames, magic-byte checks, configurable chunk size/overlap, duplicate content-hash alerts, error tracking, safe reprocessing, and indexed chunk inspection.
+- **React Web Application (`frontend/`):**
+  - Landing Page, Login & Registration
+  - Dashboard (KPIs, health, latest retrieval benchmark, recent queries/uploads)
+  - Document & Collection Management (upload, chunk config, error inspection, reprocess, chunk modal)
+  - AI Chat Interface (streaming traces, verified vs rejected claim cards, expandable source passages, manual ratings)
+  - Agent Execution Traces Inspector (visual LangGraph pipeline, timings, rewrites, token/cost table)
+  - RAG Experimentation Lab (run & persist real ablation benchmarks with comparative Recharts visualizations)
+  - Evaluation & Analytics Dashboard (automated vs manual metrics clearly separated)
+- **Multi-Provider LLM Abstraction:** Uniform `BaseLLMClient` supporting `gemini`, `groq`, `openai`, and `ollama` via environment variables (no hardcoded keys).
 
 ## Repository Layout
 
 ```text
 agentic-rag-eval/
 ├── src/
-│   ├── api/            # main.py, routes/, schemas/, dependencies.py
-│   ├── ingestion/      # parser.py, chunker.py, embeddings.py, qdrant_store.py, document_service.py
+│   ├── api/            # main.py, auth.py, rate_limit.py, dependencies.py, routes/, schemas/
+│   ├── db/             # database.py, models.py (SQLAlchemy 2.0: SQLite/PostgreSQL)
+│   ├── ingestion/      # parser.py (PDF/MD/TXT/DOCX), chunker.py, embeddings.py, qdrant_store.py, document_service.py
 │   ├── retrieval/      # hybrid_retriever.py, reranker.py, filters.py, models.py
-│   ├── agent/          # state.py, graph.py, nodes.py, routing.py, grading.py, rewriting.py, generation.py, verification.py
+│   ├── agent/          # state.py, graph.py (run + run_stream), nodes.py, routing.py, grading.py, rewriting.py, generation.py, verification.py
 │   ├── llm/            # base.py, factory.py, gemini.py, groq.py, openai.py, ollama.py
 │   ├── observability/  # tracing.py, logging.py, cost_tracker.py, metrics.py
 │   └── config.py       # Pydantic BaseSettings
-├── evals/
-│   ├── datasets/       # golden_v1.jsonl (150), smoke_v1.jsonl (25), dataset_schema.json
-│   ├── metrics/        # citation_accuracy.py, refusal_metrics.py, budget_metrics.py
-│   ├── test_rag_pipeline.py
-│   ├── benchmark_ablation.py
-│   └── generate_dataset.py
-├── tests/              # unit/, integration/
-├── data/documents/     # 4 technical Markdown docs + 1 multi-page PDF guide
+├── frontend/           # React + TypeScript + Vite + Tailwind CSS v4 + Recharts + Vitest
+├── docs/               # TECHNICAL_REPORT.md, DIAGRAMS.md, API_REFERENCE.md, WINDOWS_SETUP.md
+├── evals/              # golden_v1.jsonl (150), smoke_v1.jsonl (25), metrics/, benchmark_ablation.py
+├── tests/              # unit/ (auth, isolation, docs, agent, API), integration/ (FastEmbed + Qdrant)
+├── data/documents/     # Built-in 4 Markdown docs + 1 PDF evaluation corpus
 ├── scripts/            # ingest.py, evaluate.py, benchmark.py
-├── .github/workflows/rag-eval.yml
-├── docker-compose.yml
-├── Dockerfile
-├── pyproject.toml
-├── .env.example
-└── DEVELOPMENT_PROGRESS.md
+├── docker-compose.yml  # qdrant + api + frontend (+ optional phoenix profile)
+└── Dockerfile
 ```
 
 ## Quick Start
 
-### 1. Local Python Setup
+### Option A: Local Development (Recommended for 8 GB RAM Laptops)
+
+See [`docs/WINDOWS_SETUP.md`](docs/WINDOWS_SETUP.md) for Windows PowerShell commands.
 
 ```bash
-uv venv .venv
-source .venv/bin/activate
-uv pip install -e ".[dev,eval]"
+# 1. Backend
+uv venv .venv && source .venv/bin/activate
+uv pip install -e ".[dev]"
 cp .env.example .env
-# Set LLM_PROVIDER, LLM_MODEL, and the corresponding API key (or use Ollama locally)
+# Edit .env: set GEMINI_API_KEY (or GROQ_API_KEY / OPENAI_API_KEY), JWT_SECRET_KEY,
+# and optionally QDRANT_MODE=path, RERANKER_ENABLED=false, OTEL_ENABLED=false
+uvicorn src.api.main:app --host 127.0.0.1 --port 8000 --reload
+
+# 2. Frontend (separate terminal)
+cd frontend
+npm install
+npm run dev
 ```
 
-### 2. Run with Docker Compose
+Open `http://localhost:5173`. API Swagger docs: `http://localhost:8000/docs`.
+
+### Option B: Docker Compose (Full Stack)
 
 ```bash
-# Qdrant + FastAPI service
+cp .env.example .env
+# Edit .env with your LLM API key and a strong JWT_SECRET_KEY
 docker compose up --build
 
-# Include optional Arize Phoenix tracing UI (http://localhost:6006)
+# Optional Arize Phoenix tracing UI (http://localhost:6006)
 docker compose --profile observability up --build
 ```
 
-### 3. Ingest Documents
+Services: Frontend (`http://localhost:5173`), FastAPI (`http://localhost:8000`), Qdrant (`http://localhost:6333`).
+
+## Testing, Linting & Evaluation
 
 ```bash
-python scripts/ingest.py data/documents --tags core,architecture
-```
-
-Or via HTTP API:
-
-```bash
-curl -X POST http://localhost:8000/v1/documents/ingest \
-  -F "file=@data/documents/qdrant_hybrid_search.md" \
-  -F "tags=retrieval,qdrant"
-```
-
-### 4. Query the Agentic RAG API
-
-```bash
-# Direct hybrid retrieval + reranking
-curl -X POST http://localhost:8000/v1/retrieve \
-  -H "Content-Type: application/json" \
-  -d '{"query": "Prefetch RRF limit and BM25 modifier", "mode": "hybrid", "top_k": 5}'
-
-# Full self-correcting LangGraph RAG with deterministic citation verification
-curl -X POST http://localhost:8000/v1/query \
-  -H "Content-Type: application/json" \
-  -d '{"query": "Which dense embedding model and sparse modifier does Qdrant use?", "include_trace": true}'
-```
-
-## API Endpoints
-
-| Method | Path | Description |
-|---|---|---|
-| `GET` | `/health` | Service health, Qdrant connectivity, collection stats, LLM & reranker config |
-| `GET` | `/metrics` | Runtime query counts, refusal rate, claim pass rate, latency percentiles, tokens & cost |
-| `POST` | `/v1/documents/ingest` | Multipart upload for `.pdf`, `.md`, `.markdown` documents (idempotent re-ingest) |
-| `GET` | `/v1/documents` | List all indexed documents and chunk counts |
-| `DELETE` | `/v1/documents/{doc_id}` | Delete all chunks for a document |
-| `POST` | `/v1/retrieve` | Direct `hybrid` / `dense` / `sparse` retrieval with optional reranking and metadata filters |
-| `POST` | `/v1/query` | Full LangGraph agentic RAG query with verified citations, trace steps, and usage breakdown |
-
-## Testing, Evaluation & Benchmarking
-
-```bash
-# Lint
+# Backend lint + unit + deterministic eval gates
 ruff check src evals tests scripts
+pytest tests/unit evals/test_rag_pipeline.py -v
 
-# Unit tests + deterministic eval gates
-pytest tests/unit evals/test_rag_pipeline.py -v --cov=src
-
-# Real FastEmbed + Qdrant hybrid integration test (downloads ONNX models on first run)
+# Real FastEmbed + Qdrant hybrid integration test
 pytest tests/integration -v -m integration
 
-# Retrieval ablation benchmark (dense_only vs sparse_only vs hybrid_rrf vs hybrid_rrf_rerank)
-python scripts/benchmark.py --dataset evals/datasets/smoke_v1.jsonl --docs-dir data/documents
+# Frontend unit tests + TypeScript production build
+cd frontend && npm test && npm run build
 
-# Full live evaluation gate (requires LLM API key or local Ollama)
+# CLI retrieval ablation benchmark
+python scripts/benchmark.py --dataset evals/datasets/golden_v1.jsonl --docs-dir data/documents
+
+# Live LLM evaluation gate (requires LLM API key or local Ollama)
 python scripts/evaluate.py --dataset evals/datasets/smoke_v1.jsonl --docs-dir data/documents --deepeval
 ```
 
-## Environment Variables
+## Verified Retrieval Benchmark (`golden_v1.jsonl`, 120 answerable queries, Top-5)
 
-See [`.env.example`](.env.example) for all configuration options covering LLM providers, Qdrant modes (`http`, `memory`, `path`), FastEmbed models, reranker backend/device, LangGraph retry caps, citation verification thresholds, OpenTelemetry/Phoenix, and CI evaluation budgets.
+Executed live on Qdrant `:memory:` with FastEmbed (`BAAI/bge-small-en-v1.5` + `Qdrant/bm25`):
+
+| Arm | Hit@5 | Recall@5 | Precision@5 | MRR@5 | NDCG@5 | Avg ms | P95 ms |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `dense_only` | 0.9833 | 0.9833 | 0.4867 | 0.9625 | 0.9673 | 8.0 | 11.6 |
+| `sparse_only` | 0.9833 | 0.9792 | 0.4433 | 0.9339 | 0.9419 | 0.4 | 0.5 |
+| `hybrid_rrf` | **0.9917** | **0.9917** | **0.4967** | **0.9625** | **0.9688** | 8.9 | **11.4** |
+
+## Documentation
+
+- [`docs/TECHNICAL_REPORT.md`](docs/TECHNICAL_REPORT.md) — 20-section final-year Computer Engineering technical report.
+- [`docs/DIAGRAMS.md`](docs/DIAGRAMS.md) — Mermaid architecture, agent state machine, ER, sequence, DFD, and deployment diagrams.
+- [`docs/API_REFERENCE.md`](docs/API_REFERENCE.md) — Complete REST & SSE endpoint documentation.
+- [`docs/WINDOWS_SETUP.md`](docs/WINDOWS_SETUP.md) — Windows 11 PowerShell setup tuned for low-RAM laptops.

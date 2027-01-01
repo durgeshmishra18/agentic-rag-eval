@@ -31,10 +31,11 @@ COPY --from=builder /wheels /wheels
 RUN pip install --no-cache-dir /wheels/*.whl && rm -rf /wheels
 
 COPY src ./src
+COPY evals ./evals
 COPY data ./data
 COPY scripts ./scripts
 
-RUN chown -R appuser:appuser /app
+RUN mkdir -p /app/data/db /app/data/uploads && chown -R appuser:appuser /app
 USER appuser
 
 EXPOSE 8000

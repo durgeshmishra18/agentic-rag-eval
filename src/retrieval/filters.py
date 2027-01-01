@@ -29,5 +29,19 @@ def build_qdrant_filter(retrieval_filter: RetrievalFilter | None) -> models.Filt
         must.append(_match_condition("section", retrieval_filter.sections))
     if retrieval_filter.tags:
         must.append(_match_condition("tags", retrieval_filter.tags))
+    if retrieval_filter.owner_id:
+        must.append(
+            models.FieldCondition(
+                key="owner_id",
+                match=models.MatchValue(value=retrieval_filter.owner_id),
+            )
+        )
+    if retrieval_filter.collection_id:
+        must.append(
+            models.FieldCondition(
+                key="collection_id",
+                match=models.MatchValue(value=retrieval_filter.collection_id),
+            )
+        )
 
     return models.Filter(must=must)

@@ -29,7 +29,13 @@ data/qdrant_local/
 data/uploads/
 .fastembed_cache/
 *.db
+*.db-wal
+*.db-shm
 *.sqlite3
+
+# Frontend build / deps
+frontend/node_modules/
+frontend/dist/
 
 # Eval outputs
 evals/results/*.json

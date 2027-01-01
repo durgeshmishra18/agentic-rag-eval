@@ -76,9 +76,22 @@ class Settings(BaseSettings):
     chunk_overlap_tokens: int = Field(default=80, ge=0, le=500)
     min_chunk_chars: int = Field(default=40, ge=1)
     supported_extensions: list[str] = Field(
-        default_factory=lambda: [".pdf", ".md", ".markdown"]
+        default_factory=lambda: [".pdf", ".md", ".markdown", ".txt", ".docx"]
     )
     max_upload_mb: int = Field(default=25, ge=1, le=200)
+    upload_storage_dir: str = "./data/uploads"
+
+    # --- Database ---
+    database_url: str = "sqlite:///./data/app.db"
+
+    # --- Authentication & Security ---
+    auth_required: bool = True
+    jwt_secret_key: str = "dev-only-change-me-in-production-use-strong-32byte-secret"
+    jwt_algorithm: str = "HS256"
+    jwt_expire_minutes: int = Field(default=1440, ge=5, le=43200)
+    rate_limit_enabled: bool = True
+    rate_limit_query_per_minute: int = Field(default=30, ge=1, le=1000)
+    rate_limit_auth_per_minute: int = Field(default=30, ge=1, le=1000)
 
     # --- Agentic RAG ---
     max_rewrite_retries: int = Field(default=2, ge=0, le=5)

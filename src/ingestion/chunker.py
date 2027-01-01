@@ -60,6 +60,8 @@ class DocumentChunk:
             "text": self.text,
             "content_hash": self.content_hash,
             "tags": self.metadata.get("tags", []),
+            "owner_id": self.metadata.get("owner_id"),
+            "collection_id": self.metadata.get("collection_id"),
             "metadata": self.metadata,
         }
 

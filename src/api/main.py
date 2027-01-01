@@ -12,7 +12,16 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from src.api.dependencies import AppContainer
-from src.api.routes import documents, health, query
+from src.api.routes import (
+    analytics,
+    auth,
+    collections,
+    conversations,
+    documents,
+    experiments,
+    health,
+    query,
+)
 from src.config import Settings, get_settings
 from src.observability.logging import configure_logging, get_logger, request_id_var
 from src.observability.tracing import configure_tracing
@@ -51,13 +60,14 @@ def create_app(
             logger.info("service_stopped")
 
     app = FastAPI(
-        title="Evaluated Agentic RAG Service",
+        title="Evaluated Agentic RAG Platform",
         description=(
-            "Self-correcting LangGraph RAG microservice with hybrid Qdrant retrieval "
-            "(dense + BM25 + RRF), Cross-Encoder reranking, deterministic claim-level "
-            "citation verification, and OpenTelemetry observability."
+            "Full-stack, self-correcting LangGraph RAG platform with user authentication, "
+            "SQLite/PostgreSQL persistence, hybrid Qdrant retrieval (dense + BM25 + RRF), "
+            "Cross-Encoder reranking, deterministic claim-level citation verification, "
+            "ablation experimentation, and OpenTelemetry observability."
         ),
-        version="0.1.0",
+        version="1.0.0",
         lifespan=lifespan,
     )
     app.state.container = runtime_container
@@ -104,8 +114,13 @@ def create_app(
         )
 
     app.include_router(health.router)
+    app.include_router(auth.router)
+    app.include_router(collections.router)
     app.include_router(documents.router)
+    app.include_router(conversations.router)
     app.include_router(query.router)
+    app.include_router(analytics.router)
+    app.include_router(experiments.router)
 
     if cfg.otel_enabled and cfg.app_env != "test":
         try:

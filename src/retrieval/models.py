@@ -17,10 +17,18 @@ class RetrievalFilter(BaseModel):
     file_types: list[str] = Field(default_factory=list)
     sections: list[str] = Field(default_factory=list)
     tags: list[str] = Field(default_factory=list)
+    owner_id: str | None = None
+    collection_id: str | None = None
 
     def is_empty(self) -> bool:
         return not (
-            self.doc_ids or self.sources or self.file_types or self.sections or self.tags
+            self.doc_ids
+            or self.sources
+            or self.file_types
+            or self.sections
+            or self.tags
+            or self.owner_id
+            or self.collection_id
         )
 
 

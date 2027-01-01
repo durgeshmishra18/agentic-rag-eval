@@ -141,7 +141,7 @@ class ScriptedFakeLLM(BaseLLMClient):
 
 
 @pytest.fixture
-def test_settings() -> Settings:
+def test_settings(tmp_path) -> Settings:
     return Settings(
         app_env="test",
         qdrant_mode="memory",
@@ -153,6 +153,10 @@ def test_settings() -> Settings:
         relevance_threshold=0.45,
         min_grounded_coverage=0.60,
         citation_min_quote_similarity=0.85,
+        database_url=f"sqlite:///{tmp_path / 'test_app.db'}",
+        upload_storage_dir=str(tmp_path / "uploads"),
+        jwt_secret_key="test-secret-key-for-unit-tests-only-32bytes",
+        rate_limit_enabled=False,
     )
 
 
